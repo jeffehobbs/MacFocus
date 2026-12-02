@@ -1,0 +1,4 @@
+build/
+MacFocus.xcodeproj/
+*.xcuserstate
+.DS_Store
