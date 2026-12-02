@@ -1,56 +1,50 @@
 # MacFocus
 
-Menu-bar app that changes three things with your Focus:
+Menu-bar app that gives each macOS Focus its own **Dock**, **wallpaper** and
+**default browser** — with nothing to configure.
 
-- **Dock** and **wallpaper** — each Focus remembers its own. Arrange the Dock
-  and pick a wallpaper (System Settings ▸ Wallpaper — pictures, Aerials,
-  dynamic, anything) while a Focus is on; that's what you get next time.
-  Turning the Focus off brings back your usual ones, remembered the same way.
-- **Default browser**, silently (no "change default browser?" prompt)
+Just set things up the normal way while a Focus is on: arrange the Dock, pick a
+wallpaper in System Settings ▸ Wallpaper (pictures, Aerials, dynamic — anything),
+choose a default browser in System Settings ▸ Desktop & Dock. That Focus
+remembers them. Turn the Focus off and your usual setup comes back, remembered
+the same way. A Focus used for the first time starts with whatever you have.
 
-Built on [FocusBrowser](https://github.com/jeffehobbs/FocusBrowser)'s Focus
-Filter engine. macOS 26.6+.
+Browser switches are silent (no "change default browser?" prompt).
 
 ## Install
 
 Download **`MacFocus.zip`** from
-[Releases](https://github.com/jeffehobbs/MacFocus/releases), unzip, and move
-**MacFocus** into **`/Applications`** — not `~/Applications`; macOS only shows
-Focus Filters for apps in `/Applications`. The build is notarized.
+[Releases](https://github.com/jeffehobbs/MacFocus/releases), unzip, move
+**MacFocus** into `/Applications` and open it. The build is notarized; macOS 26.6+.
 
-From source: `brew install xcodegen`, then `./build.sh install`.
-
-## Setup
-
-1. Give MacFocus **Full Disk Access** (System Settings ▸ Privacy & Security ▸
-   Full Disk Access). macOS only tells apps *which* Focus is on through its
-   private Focus database, and that's how each Focus keeps its own Dock and
-   wallpaper.
-2. For a browser per Focus: System Settings ▸ Focus ▸ *a Focus* ▸ **Add Filter**
-   ▸ **MacFocus** ▸ pick a browser. When the Focus turns off, the browser goes
-   back to what it was.
+Then give it **Full Disk Access** (System Settings ▸ Privacy & Security ▸ Full
+Disk Access — the menu has a button for this). macOS only tells apps *which*
+Focus is on through its private Focus database, which is protected.
 
 MacFocus turns on Open at Login, since it has to be running to notice Focus
 changes.
 
+From source: `brew install xcodegen`, then `./build.sh install`.
+
 ## How it works
 
-| | Apply | Restore |
+When the active Focus changes (read from `~/Library/DoNotDisturb/DB`, watched
+for changes), MacFocus saves the current setup for the Focus being left and
+restores the one saved for the next:
+
+| | Saved / restored | Then |
 |---|---|---|
-| Dock | on each Focus change, save `persistent-apps` (from `com.apple.dock`) for the Focus being left and write back the one saved for the next, then restart Dock | — |
-| Wallpaper | same, with WallpaperAgent's `com.apple.wallpaper/Store/Index.plist`, then restart WallpaperAgent | — |
-| Browser | rewrite `com.apple.launchservices.secure.plist` handlers, restart `lsd`; falls back to the public API (with prompt) if that doesn't take | same |
+| Dock | `persistent-apps` in `com.apple.dock` | restart Dock |
+| Wallpaper | WallpaperAgent's `com.apple.wallpaper/Store/Index.plist` | restart WallpaperAgent |
+| Browser | http/https handlers in `com.apple.launchservices.secure.plist` | restart `lsd` (public API with prompt as fallback) |
 
-The active Focus comes from `~/Library/DoNotDisturb/DB` (FocusBrowser 1.0's reader). Saved Docks and wallpapers live in
-`~/Library/Application Support/MacFocus/memory.plist`; the pre-Focus browser in
-`baseline.plist` beside it, so a restart mid-Focus still restores. Log: `~/Library/Logs/MacFocus.log`.
+Saved setups live in `~/Library/Application Support/MacFocus/memory.plist`.
+Log: `~/Library/Logs/MacFocus.log`.
 
-Test without a Focus change:
+Simulate a Focus change:
 
 ```sh
 M=/Applications/MacFocus.app/Contents/MacOS/MacFocus
-$M --apply --browser com.apple.Safari
-$M --restore
-$M --context Work      # as if the active Focus became "Work" (Dock + wallpaper memory)
-$M --context none
+$M --context Work      # as if the active Focus became "Work"
+$M --context none      # as if no Focus were active
 ```
