@@ -7,13 +7,19 @@ back when it turns off:
 - **Desktop picture**
 - **Default browser**, silently (no "change default browser?" prompt)
 
-Built on FocusBrowser's Focus Filter engine. macOS 26.6+.
+Built on [FocusBrowser](https://github.com/jeffehobbs/FocusBrowser)'s Focus
+Filter engine. macOS 26.6+.
+
+## Install
+
+Download **`MacFocus.zip`** from
+[Releases](https://github.com/jeffehobbs/MacFocus/releases), unzip, and move
+**MacFocus** into **`/Applications`** — not `~/Applications`; macOS only shows
+Focus Filters for apps in `/Applications`. The build is notarized.
+
+From source: `brew install xcodegen`, then `./build.sh install`.
 
 ## Setup
-
-```sh
-./build.sh install            # must live in /Applications or the filter never appears
-```
 
 System Settings ▸ Focus ▸ *a Focus* ▸ **Add Filter** ▸ **MacFocus** — pick Dock
 apps, a desktop picture and a browser. Anything left unset stays as it was.
