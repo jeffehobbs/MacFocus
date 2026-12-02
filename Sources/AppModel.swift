@@ -8,43 +8,33 @@ private let supportDir: URL = {
     return dir
 }()
 
-private func readPlist(_ url: URL) -> [String: Any]? {
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-}
-
-private func writePlist(_ dict: [String: Any], to url: URL) {
-    do {
-        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
-        try data.write(to: url, options: .atomic)
-    } catch {
-        Log.shared.log("save \(url.lastPathComponent) failed — \(error.localizedDescription)")
-    }
-}
-
-/// Each context — a Focus, or no Focus — keeps the Dock and wallpaper it was
-/// last left with. Leaving a context saves them as they are; entering one brings
-/// its own back. A context seen for the first time keeps what's on screen.
+/// Each context — a Focus, or no Focus — keeps the Dock, wallpaper and default
+/// browser it was last left with. Leaving a context saves them as they are;
+/// entering one brings its own back. A context seen for the first time keeps
+/// whatever is on screen.
 struct ContextMemory {
     static let noFocus = "none"
     private static let url = supportDir.appendingPathComponent("memory.plist")
 
     private var docks: [String: [DockManager.Tile]] = [:]
     private var wallpapers: [String: Data] = [:]
+    private var browsers: [String: String] = [:]
     /// The context on screen; nil until the first switch.
     private(set) var context: String?
 
     static func load() -> ContextMemory {
         var m = ContextMemory()
-        if let d = readPlist(url) {
+        if let data = try? Data(contentsOf: url),
+           let d = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
             m.docks = d["docks"] as? [String: [DockManager.Tile]] ?? [:]
             m.wallpapers = d["wallpapers"] as? [String: Data] ?? [:]
+            m.browsers = d["browsers"] as? [String: String] ?? [:]
             m.context = d["context"] as? String
         }
         return m
     }
 
-    mutating func switchTo(_ next: String) {
+    mutating func switchTo(_ next: String) async {
         guard context != next else { return }
         if let context {
             let dock = DockManager.tiles()
@@ -52,53 +42,32 @@ struct ContextMemory {
             if let saved = docks[next], DockManager.bundleIDs(saved) != DockManager.bundleIDs(dock) {
                 DockManager.setTiles(saved)
             }
+
             let wallpaper = WallpaperManager.snapshot()
             wallpapers[context] = wallpaper
             if let saved = wallpapers[next], wallpaper.map({ !WallpaperManager.same($0, saved) }) ?? true {
                 WallpaperManager.restore(saved)
             }
+
+            browsers[context] = BrowserManager.currentDefaultBrowserBundleID()
+            if let saved = browsers[next], !BrowserManager.isDefault(saved) {
+                _ = await BrowserManager.setDefaultBrowser(bundleID: saved)
+            }
         }
         Log.shared.log("context: \(context ?? "?") → \(next)")
         context = next
-        var d: [String: Any] = ["docks": docks, "wallpapers": wallpapers]
+        save()
+    }
+
+    private func save() {
+        var d: [String: Any] = ["docks": docks, "wallpapers": wallpapers, "browsers": browsers]
         d["context"] = context
-        writePlist(d, to: Self.url)
-    }
-}
-
-/// What the browser was before a Focus filter changed it. Persisted, so a
-/// restart mid-Focus still restores.
-struct Baseline {
-    var browser: String?
-    var appliedBrowser: String?
-    var profile = Profile()
-
-    private static let url = supportDir.appendingPathComponent("baseline.plist")
-
-    static func capture() -> Baseline {
-        Baseline(browser: BrowserManager.currentDefaultBrowserBundleID())
-    }
-
-    static func load() -> Baseline? {
-        guard let d = readPlist(url) else { return nil }
-        var b = Baseline(browser: d["browser"] as? String)
-        b.appliedBrowser = d["appliedBrowser"] as? String
-        if let p = d["profile"] as? Data, let profile = try? PropertyListDecoder().decode(Profile.self, from: p) {
-            b.profile = profile
+        do {
+            let data = try PropertyListSerialization.data(fromPropertyList: d, format: .binary, options: 0)
+            try data.write(to: Self.url, options: .atomic)
+        } catch {
+            Log.shared.log("memory: save failed — \(error.localizedDescription)")
         }
-        return b
-    }
-
-    func save() {
-        var d: [String: Any] = [:]
-        d["browser"] = browser
-        d["appliedBrowser"] = appliedBrowser
-        d["profile"] = try? PropertyListEncoder().encode(profile)
-        writePlist(d, to: Self.url)
-    }
-
-    static func clear() {
-        try? FileManager.default.removeItem(at: url)
     }
 }
 
@@ -106,8 +75,6 @@ struct Baseline {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
-    /// The filter profile currently applied, or nil when nothing is overridden.
-    @Published private(set) var active: Profile?
     /// Name of the active Focus, from the Focus database.
     @Published private(set) var focusName: String?
     @Published private(set) var hasFullDiskAccess = false
@@ -118,7 +85,6 @@ final class AppModel: ObservableObject {
 
     private init() {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
-        active = Baseline.load()?.profile
         hasFullDiskAccess = FocusMonitor.hasAccess()
     }
 
@@ -135,45 +101,37 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.focusName = id.map { FocusMonitor.name(for: $0, in: modes) }
-                Task { await self.request(nil, reason: "focus \(self.focusName ?? "off")") }
+                Task { await self.request(reason: "focus \(self.focusName ?? "off")") }
             }
         }
         monitor.start()
-    }
-
-    var isInApplicationsFolder: Bool {
-        Bundle.main.bundleURL.deletingLastPathComponent().path == "/Applications"
     }
 
     func refreshAccess() {
         hasFullDiskAccess = FocusMonitor.hasAccess()
     }
 
-    // MARK: - Requests
+    // MARK: - Switching
 
-    /// macOS calls the filter several times per Focus change and the Focus
-    /// database changes around the same moment. Everything is coalesced: the
-    /// worker waits for the burst to settle, applies the latest filter profile,
-    /// then brings the Dock and wallpaper in line with whichever Focus is now active.
-    private var pendingProfile: Profile?
+    /// The Focus database is rewritten several times around one Focus change, so
+    /// requests are coalesced: the worker waits for the burst to settle, then
+    /// brings everything in line with whichever Focus is active by then.
     private var pendingContext: String?
     private var generation = 0
     private var worker: Task<Void, Never>?
 
-    /// True while a change is being applied; quit requests are refused meanwhile.
+    /// True while a switch is in progress; quit requests are refused meanwhile.
     var isBusy: Bool { worker != nil }
 
-    /// `profile` comes from the Focus filter (nil when only the Focus changed).
     /// `context` overrides the Focus database — for testing.
-    func request(_ profile: Profile?, context: String? = nil, reason: String) async {
-        Log.shared.log("\(reason)\(profile.map { ": " + describe($0) } ?? "")")
-        if let profile { pendingProfile = profile }
+    func request(context: String? = nil, reason: String) async {
+        Log.shared.log(reason)
         if let context { pendingContext = context }
         generation += 1
         if worker == nil {
             let activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated, .suddenTerminationDisabled, .automaticTerminationDisabled],
-                reason: "Applying a Focus")
+                reason: "Switching Focus setup")
             worker = Task { @MainActor in
                 defer { ProcessInfo.processInfo.endActivity(activity) }
                 var seen = -1
@@ -181,11 +139,7 @@ final class AppModel: ObservableObject {
                     seen = generation
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     if seen != generation { continue }      // burst still arriving
-                    if let p = pendingProfile {
-                        pendingProfile = nil
-                        await apply(p)
-                    }
-                    reconcileContext()
+                    await reconcile()
                 }
                 worker = nil
             }
@@ -193,9 +147,7 @@ final class AppModel: ObservableObject {
         await worker?.value
     }
 
-    // MARK: - Dock and wallpaper
-
-    private func reconcileContext() {
+    private func reconcile() async {
         let context: String
         if let forced = pendingContext {
             pendingContext = nil
@@ -208,35 +160,9 @@ final class AppModel: ObservableObject {
             focusName = id.map { FocusMonitor.name(for: $0, in: modes) }
             context = id ?? ContextMemory.noFocus
         }
-        memory.switchTo(context)
-    }
-
-    // MARK: - Browser
-
-    private func apply(_ profile: Profile) async {
-        if profile.isEmpty { await restore(); return }
-        var base = Baseline.load() ?? Baseline.capture()
-        if let browser = profile.browser {
-            _ = await BrowserManager.setDefaultBrowser(bundleID: browser)
-            base.appliedBrowser = browser
-        }
-        base.profile = profile
-        base.save()
-        active = profile
-    }
-
-    /// Put back the browser a Focus filter changed.
-    private func restore() async {
-        if let base = Baseline.load(), base.appliedBrowser != nil, let original = base.browser {
-            _ = await BrowserManager.setDefaultBrowser(bundleID: original)
-            Log.shared.log("restore: browser \(original)")
-        }
-        Baseline.clear()
-        active = nil
-    }
-
-    private func describe(_ p: Profile) -> String {
-        p.isEmpty ? "off" : "browser=\(p.browser ?? "-")"
+        var m = memory          // can't mutate actor state inout across an await
+        await m.switchTo(context)
+        memory = m
     }
 
     // MARK: - Menu actions
@@ -248,10 +174,6 @@ final class AppModel: ObservableObject {
             Log.shared.log("launch at login: \(error.localizedDescription)")
         }
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
-    }
-
-    func openFocusSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension")!)
     }
 
     func openFullDiskAccessSettings() {

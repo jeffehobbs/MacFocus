@@ -9,7 +9,7 @@ struct MacFocusApp: App {
         MenuBarExtra {
             ContentView().environmentObject(model)
         } label: {
-            Image(systemName: model.focusName == nil && model.active == nil ? "moon.circle" : "moon.circle.fill")
+            Image(systemName: model.focusName == nil ? "moon.circle" : "moon.circle.fill")
         }
         .menuBarExtraStyle(.window)
     }
@@ -23,27 +23,16 @@ struct MacFocusApp: App {
         }
     }
 
-    /// Exercise the same paths the Focus filter and Focus database use:
+    /// Simulate a Focus change without making one:
     ///
-    ///     MacFocus --apply --browser com.apple.Safari
-    ///     MacFocus --restore
     ///     MacFocus --context Work        # as if the active Focus became "Work"
     ///     MacFocus --context none        # as if no Focus were active
     private static func runCommandLine() -> Bool {
         let args = CommandLine.arguments
-        func value(_ flag: String) -> String? {
-            args.firstIndex(of: flag).flatMap { i in i + 1 < args.count ? args[i + 1] : nil }
-        }
-        var profile: Profile?
-        if args.contains("--apply") {
-            profile = Profile(browser: value("--browser"))
-        } else if args.contains("--restore") {
-            profile = Profile()
-        }
-        let context = value("--context")
-        guard profile != nil || context != nil else { return false }
+        guard let i = args.firstIndex(of: "--context"), i + 1 < args.count else { return false }
+        let context = args[i + 1]
         Task { @MainActor in
-            await AppModel.shared.request(profile, context: context, reason: "cli")
+            await AppModel.shared.request(context: context, reason: "cli")
             exit(0)
         }
         return true

@@ -22,13 +22,12 @@
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
-    <!-- Focus Filters are never delivered before macOS 26.6 (see FocusBrowser). -->
+    <!-- Only tested on macOS 26.6+; the Focus database format is private. -->
     <key>LSMinimumSystemVersion</key>
     <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
     <key>LSUIElement</key>
     <true/>
-    <!-- macOS launches the app on demand to run its Focus Filter and asks it to
-         quit as soon as it looks idle; it must not be reclaimed mid-switch. -->
+    <!-- A background agent; it must not be reclaimed mid-switch. -->
     <key>NSSupportsSuddenTermination</key>
     <false/>
     <key>NSSupportsAutomaticTermination</key>

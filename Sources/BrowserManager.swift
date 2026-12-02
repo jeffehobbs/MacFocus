@@ -1,32 +1,9 @@
 import AppKit
 
-/// A web browser installed on the system that can handle https URLs.
-struct BrowserApp: Identifiable, Hashable {
-    let bundleID: String
-    let name: String
-    let url: URL
-
-    var id: String { bundleID }
-}
-
-/// Enumerates installed browsers and reads / sets the system default browser.
+/// Reads and sets the system default browser.
 enum BrowserManager {
     /// A representative https URL used to ask LaunchServices which apps are browsers.
     private static let probeURL = URL(string: "https://www.apple.com")!
-
-    /// All installed applications that can open https URLs, i.e. web browsers.
-    static func installedBrowsers() -> [BrowserApp] {
-        var seen = Set<String>()
-        var result: [BrowserApp] = []
-        for url in NSWorkspace.shared.urlsForApplications(toOpen: probeURL) {
-            guard let bundle = Bundle(url: url),
-                  let bundleID = bundle.bundleIdentifier,
-                  bundleID != Bundle.main.bundleIdentifier,
-                  seen.insert(bundleID.lowercased()).inserted else { continue }
-            result.append(BrowserApp(bundleID: bundleID, name: AppCatalog.displayName(of: url), url: url))
-        }
-        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
 
     /// The bundle identifier of the current default browser, if resolvable.
     static func currentDefaultBrowserBundleID() -> String? {

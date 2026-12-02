@@ -52,7 +52,7 @@ enum Diagnostics {
 }
 
 /// Observes the AppKit side of termination — and, crucially, declines it while a
-/// Focus change is being applied.
+/// Focus switch is in progress.
 ///
 /// This is the fix for the app vanishing mid-switch. Roughly 250ms after the
 /// Focus Filter's `perform()` returns, the system asks this app to quit: it is an

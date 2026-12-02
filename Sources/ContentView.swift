@@ -13,32 +13,17 @@ struct ContentView: View {
                     .lineLimit(1)
             }
 
-            if let p = model.active, !p.isEmpty {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                    if let b = p.browser { row("Browser", AppCatalog.app(bundleID: b)?.name ?? b) }
-                }
-                .font(.callout)
-            }
-
-            if !model.isInApplicationsFolder {
-                Label("Move to /Applications", systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .help("Focus Filters only appear for apps in /Applications.")
-            }
-
             if !model.hasFullDiskAccess {
                 Button {
                     model.openFullDiskAccessSettings()
                 } label: {
                     Label("Allow Full Disk Access…", systemImage: "lock")
                 }
-                .help("Needed to tell Focuses apart, so each keeps its own Dock and wallpaper.")
+                .help("Needed to tell Focuses apart.")
             }
 
             Divider()
 
-            Button("Focus Settings…") { model.openFocusSettings() }
             Toggle("Open at Login", isOn: Binding(
                 get: { model.launchAtLogin },
                 set: { model.setLaunchAtLogin($0) }))
@@ -54,12 +39,5 @@ struct ContentView: View {
         .padding(14)
         .frame(width: 240)
         .onAppear { model.refreshAccess() }
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        GridRow {
-            Text(label).foregroundStyle(.secondary)
-            Text(value).lineLimit(1).truncationMode(.middle)
-        }
     }
 }
