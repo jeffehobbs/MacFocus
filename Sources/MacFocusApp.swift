@@ -9,7 +9,7 @@ struct MacFocusApp: App {
         MenuBarExtra {
             ContentView().environmentObject(model)
         } label: {
-            Image(systemName: model.active == nil ? "moon.circle" : "moon.circle.fill")
+            Image(systemName: model.focusName == nil && model.active == nil ? "moon.circle" : "moon.circle.fill")
         }
         .menuBarExtraStyle(.window)
     }
@@ -18,31 +18,34 @@ struct MacFocusApp: App {
         Diagnostics.install()
         ProcessInfo.processInfo.disableSuddenTermination()
         Log.shared.log("start — \(Bundle.main.bundleURL.path)")
-        Self.runCommandLine()
+        if !Self.runCommandLine() {
+            AppModel.shared.start()
+        }
     }
 
-    /// Exercise the same path the Focus Filter uses, without a real Focus change:
+    /// Exercise the same paths the Focus filter and Focus database use:
     ///
-    ///     MacFocus.app/Contents/MacOS/MacFocus --apply \
-    ///         [--dock com.apple.Safari,com.apple.Notes] [--picture /path.heic] [--browser com.apple.Safari]
-    ///     MacFocus.app/Contents/MacOS/MacFocus --restore
-    private static func runCommandLine() {
+    ///     MacFocus --apply [--picture /path.heic] [--browser com.apple.Safari]
+    ///     MacFocus --restore
+    ///     MacFocus --context Work        # as if the active Focus became "Work"
+    ///     MacFocus --context none        # as if no Focus were active
+    private static func runCommandLine() -> Bool {
         let args = CommandLine.arguments
         func value(_ flag: String) -> String? {
             args.firstIndex(of: flag).flatMap { i in i + 1 < args.count ? args[i + 1] : nil }
         }
-        let profile: Profile
+        var profile: Profile?
         if args.contains("--apply") {
-            profile = Profile(dock: value("--dock")?.split(separator: ",").map(String.init) ?? [],
-                              picture: value("--picture"), browser: value("--browser"))
+            profile = Profile(picture: value("--picture"), browser: value("--browser"))
         } else if args.contains("--restore") {
             profile = Profile()
-        } else {
-            return
         }
+        let context = value("--context")
+        guard profile != nil || context != nil else { return false }
         Task { @MainActor in
-            await AppModel.shared.request(profile, reason: "cli")
+            await AppModel.shared.request(profile, context: context, reason: "cli")
             exit(0)
         }
+        return true
     }
 }

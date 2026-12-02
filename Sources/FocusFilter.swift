@@ -3,29 +3,6 @@ import Foundation
 
 // MARK: - Entities offered by the Focus Filter
 
-struct AppItem: AppEntity {
-    let id: String          // bundle identifier
-    let name: String
-
-    static var typeDisplayRepresentation: TypeDisplayRepresentation { "App" }
-    static var defaultQuery = AppItemQuery()
-    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
-}
-
-struct AppItemQuery: EntityStringQuery {
-    func entities(for identifiers: [String]) async throws -> [AppItem] {
-        identifiers.compactMap { id in AppCatalog.app(bundleID: id).map { AppItem(id: id, name: $0.name) } }
-    }
-
-    func suggestedEntities() async throws -> [AppItem] {
-        AppCatalog.installed().map { AppItem(id: $0.bundleID, name: $0.name) }
-    }
-
-    func entities(matching string: String) async throws -> [AppItem] {
-        try await suggestedEntities().filter { $0.name.localizedCaseInsensitiveContains(string) }
-    }
-}
-
 struct PictureItem: AppEntity {
     let id: String          // file path
 
@@ -79,15 +56,13 @@ struct BrowserItemQuery: EntityQuery {
 /// Added per Focus in System Settings ▸ Focus ▸ (a Focus) ▸ Add Filter.
 /// macOS calls `perform()` with the chosen values when that Focus turns on, and
 /// with everything empty when it turns off (or a Focus without this filter takes
-/// over), which MacFocus treats as "put things back".
+/// over), which MacFocus treats as "put things back". The Dock isn't configured
+/// here: each Focus keeps whatever Dock it was left with (see `DockMemory`).
 ///
 /// Must be installed in /Applications or the filter never appears.
 struct MacFocusFilter: SetFocusFilterIntent {
     static var title: LocalizedStringResource = "MacFocus"
-    static var description = IntentDescription("Dock, desktop picture and browser for this Focus.")
-
-    @Parameter(title: "Dock")
-    var dock: [AppItem]?
+    static var description = IntentDescription("Desktop picture and browser for this Focus.")
 
     @Parameter(title: "Desktop Picture")
     var picture: PictureItem?
@@ -96,14 +71,11 @@ struct MacFocusFilter: SetFocusFilterIntent {
     var browser: BrowserItem?
 
     var profile: Profile {
-        Profile(dock: (dock ?? []).map(\.id), picture: picture?.id, browser: browser?.id)
+        Profile(picture: picture?.id, browser: browser?.id)
     }
 
     var displayRepresentation: DisplayRepresentation {
-        var parts: [String] = []
-        if let dock, !dock.isEmpty { parts.append(dock.count == 1 ? "1 app" : "\(dock.count) apps") }
-        if let picture { parts.append(picture.name) }
-        if let browser { parts.append(browser.name) }
+        let parts = [picture?.name, browser?.name].compactMap { $0 }
         return DisplayRepresentation(title: "\(parts.isEmpty ? "Not set" : parts.joined(separator: " · "))")
     }
 
@@ -115,11 +87,10 @@ struct MacFocusFilter: SetFocusFilterIntent {
     }
 }
 
-/// What one Focus asks for. Empty means "no Focus" (restore).
+/// What one Focus's filter asks for. Empty means "no Focus" (restore).
 struct Profile: Equatable, Codable {
-    var dock: [String] = []
     var picture: String?
     var browser: String?
 
-    var isEmpty: Bool { dock.isEmpty && picture == nil && browser == nil }
+    var isEmpty: Bool { picture == nil && browser == nil }
 }

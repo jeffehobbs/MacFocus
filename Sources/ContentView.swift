@@ -8,13 +8,13 @@ struct ContentView: View {
             HStack {
                 Text("MacFocus").font(.headline)
                 Spacer()
-                Text(model.active == nil ? "Off" : "On")
-                    .foregroundStyle(model.active == nil ? .secondary : Color.accentColor)
+                Text(model.focusName ?? "Off")
+                    .foregroundStyle(model.focusName == nil ? .secondary : Color.accentColor)
+                    .lineLimit(1)
             }
 
-            if let p = model.active {
+            if let p = model.active, !p.isEmpty {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                    if !p.dock.isEmpty { row("Dock", p.dock.count == 1 ? "1 app" : "\(p.dock.count) apps") }
                     if let pic = p.picture { row("Desktop", PictureLibrary.name(of: URL(fileURLWithPath: pic))) }
                     if let b = p.browser { row("Browser", AppCatalog.app(bundleID: b)?.name ?? b) }
                 }
@@ -28,6 +28,15 @@ struct ContentView: View {
                     .help("Focus Filters only appear for apps in /Applications.")
             }
 
+            if !model.hasFullDiskAccess {
+                Button {
+                    model.openFullDiskAccessSettings()
+                } label: {
+                    Label("Allow Full Disk Access…", systemImage: "lock")
+                }
+                .help("Needed to tell Focuses apart, so each keeps its own Dock.")
+            }
+
             Divider()
 
             Button("Focus Settings…") { model.openFocusSettings() }
@@ -39,15 +48,13 @@ struct ContentView: View {
             Divider()
 
             HStack {
-                if model.active != nil {
-                    Button("Restore") { model.restoreNow() }
-                }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }
         }
         .padding(14)
         .frame(width: 240)
+        .onAppear { model.refreshAccess() }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
