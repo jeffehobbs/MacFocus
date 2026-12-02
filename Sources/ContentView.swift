@@ -15,7 +15,6 @@ struct ContentView: View {
 
             if let p = model.active, !p.isEmpty {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                    if let pic = p.picture { row("Desktop", PictureLibrary.name(of: URL(fileURLWithPath: pic))) }
                     if let b = p.browser { row("Browser", AppCatalog.app(bundleID: b)?.name ?? b) }
                 }
                 .font(.callout)
@@ -34,7 +33,7 @@ struct ContentView: View {
                 } label: {
                     Label("Allow Full Disk Access…", systemImage: "lock")
                 }
-                .help("Needed to tell Focuses apart, so each keeps its own Dock.")
+                .help("Needed to tell Focuses apart, so each keeps its own Dock and wallpaper.")
             }
 
             Divider()

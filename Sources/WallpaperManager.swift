@@ -1,22 +1,11 @@
 import AppKit
 
-/// Sets a desktop picture on every display, and snapshots / restores the whole
-/// wallpaper configuration — including Aerials and dynamic wallpapers that no
-/// public API can set — through WallpaperAgent's own store.
+/// Saves and restores the whole wallpaper setup through WallpaperAgent's own
+/// store, so anything System Settings can set — pictures, Aerials, dynamic and
+/// shuffling wallpapers, per-display choices — round-trips intact.
 enum WallpaperManager {
     private static let storeURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
-
-    static func set(_ picture: URL) {
-        for screen in NSScreen.screens {
-            do {
-                try NSWorkspace.shared.setDesktopImageURL(picture, for: screen, options: [:])
-            } catch {
-                Log.shared.log("wallpaper: \(screen.localizedName) — \(error.localizedDescription)")
-            }
-        }
-        Log.shared.log("wallpaper: \(picture.lastPathComponent)")
-    }
 
     static func snapshot() -> Data? {
         try? Data(contentsOf: storeURL)
@@ -31,29 +20,22 @@ enum WallpaperManager {
             Log.shared.log("wallpaper: restore failed — \(error.localizedDescription)")
         }
     }
-}
 
-/// Pictures offered in the Focus Filter: the system's still desktop pictures
-/// and images in ~/Pictures and ~/Desktop.
-enum PictureLibrary {
-    private static let imageTypes: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "gif", "webp", "bmp"]
-
-    private static let roots: [(String, Int)] = [
-        (NSHomeDirectory() + "/Pictures", 3),
-        (NSHomeDirectory() + "/Desktop", 1),
-        ("/Library/Desktop Pictures", 2),
-        ("/System/Library/Desktop Pictures", 2),
-    ]
-
-    static func all() -> [URL] {
-        roots.flatMap { root, depth in
-            AppCatalog.files(in: URL(fileURLWithPath: root), maxDepth: depth) {
-                imageTypes.contains($0.pathExtension.lowercased())
-            }
-        }
+    /// Whether two snapshots describe the same wallpaper. WallpaperAgent stamps
+    /// `LastUse` constantly, so the timestamps are ignored.
+    static func same(_ a: Data, _ b: Data) -> Bool {
+        fingerprint(a) == fingerprint(b)
     }
 
-    static func name(of url: URL) -> String {
-        url.deletingPathExtension().lastPathComponent
+    private static func fingerprint(_ data: Data) -> Data? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) else { return nil }
+        func strip(_ value: Any) -> Any {
+            if let d = value as? [String: Any] {
+                return d.filter { $0.key != "LastUse" && $0.key != "LastSet" }.mapValues(strip)
+            }
+            if let a = value as? [Any] { return a.map(strip) }
+            return value
+        }
+        return try? PropertyListSerialization.data(fromPropertyList: strip(plist), format: .xml, options: 0)
     }
 }

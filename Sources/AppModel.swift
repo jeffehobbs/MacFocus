@@ -22,21 +22,23 @@ private func writePlist(_ dict: [String: Any], to url: URL) {
     }
 }
 
-/// Each context — a Focus, or no Focus — keeps the Dock it was last left with.
-/// Leaving a context saves the Dock as it is; entering one brings its Dock back.
-/// A context seen for the first time simply keeps the Dock on screen.
-struct DockMemory {
+/// Each context — a Focus, or no Focus — keeps the Dock and wallpaper it was
+/// last left with. Leaving a context saves them as they are; entering one brings
+/// its own back. A context seen for the first time keeps what's on screen.
+struct ContextMemory {
     static let noFocus = "none"
-    private static let url = supportDir.appendingPathComponent("docks.plist")
+    private static let url = supportDir.appendingPathComponent("memory.plist")
 
     private var docks: [String: [DockManager.Tile]] = [:]
-    /// The context whose Dock is on screen; nil until the first switch.
+    private var wallpapers: [String: Data] = [:]
+    /// The context on screen; nil until the first switch.
     private(set) var context: String?
 
-    static func load() -> DockMemory {
-        var m = DockMemory()
+    static func load() -> ContextMemory {
+        var m = ContextMemory()
         if let d = readPlist(url) {
             m.docks = d["docks"] as? [String: [DockManager.Tile]] ?? [:]
+            m.wallpapers = d["wallpapers"] as? [String: Data] ?? [:]
             m.context = d["context"] as? String
         }
         return m
@@ -45,41 +47,41 @@ struct DockMemory {
     mutating func switchTo(_ next: String) {
         guard context != next else { return }
         if let context {
-            let leaving = DockManager.tiles()
-            docks[context] = leaving
-            if let saved = docks[next], DockManager.bundleIDs(saved) != DockManager.bundleIDs(leaving) {
+            let dock = DockManager.tiles()
+            docks[context] = dock
+            if let saved = docks[next], DockManager.bundleIDs(saved) != DockManager.bundleIDs(dock) {
                 DockManager.setTiles(saved)
             }
+            let wallpaper = WallpaperManager.snapshot()
+            wallpapers[context] = wallpaper
+            if let saved = wallpapers[next], wallpaper.map({ !WallpaperManager.same($0, saved) }) ?? true {
+                WallpaperManager.restore(saved)
+            }
         }
-        Log.shared.log("dock: \(context ?? "?") → \(next)")
+        Log.shared.log("context: \(context ?? "?") → \(next)")
         context = next
-        var d: [String: Any] = ["docks": docks]
+        var d: [String: Any] = ["docks": docks, "wallpapers": wallpapers]
         d["context"] = context
         writePlist(d, to: Self.url)
     }
 }
 
-/// What the desktop picture and browser were before a Focus changed them, plus
-/// which of them MacFocus has changed since. Persisted, so a restart mid-Focus
-/// still restores.
+/// What the browser was before a Focus filter changed it. Persisted, so a
+/// restart mid-Focus still restores.
 struct Baseline {
-    var wallpaper: Data?
     var browser: String?
-    var appliedPicture: String?
     var appliedBrowser: String?
     var profile = Profile()
 
     private static let url = supportDir.appendingPathComponent("baseline.plist")
 
     static func capture() -> Baseline {
-        Baseline(wallpaper: WallpaperManager.snapshot(),
-                 browser: BrowserManager.currentDefaultBrowserBundleID())
+        Baseline(browser: BrowserManager.currentDefaultBrowserBundleID())
     }
 
     static func load() -> Baseline? {
         guard let d = readPlist(url) else { return nil }
-        var b = Baseline(wallpaper: d["wallpaper"] as? Data, browser: d["browser"] as? String)
-        b.appliedPicture = d["appliedPicture"] as? String
+        var b = Baseline(browser: d["browser"] as? String)
         b.appliedBrowser = d["appliedBrowser"] as? String
         if let p = d["profile"] as? Data, let profile = try? PropertyListDecoder().decode(Profile.self, from: p) {
             b.profile = profile
@@ -89,9 +91,7 @@ struct Baseline {
 
     func save() {
         var d: [String: Any] = [:]
-        d["wallpaper"] = wallpaper
         d["browser"] = browser
-        d["appliedPicture"] = appliedPicture
         d["appliedBrowser"] = appliedBrowser
         d["profile"] = try? PropertyListEncoder().encode(profile)
         writePlist(d, to: Self.url)
@@ -114,7 +114,7 @@ final class AppModel: ObservableObject {
     @Published var launchAtLogin = false
 
     private let monitor = FocusMonitor()
-    private var dockMemory = DockMemory.load()
+    private var memory = ContextMemory.load()
 
     private init() {
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
@@ -154,7 +154,7 @@ final class AppModel: ObservableObject {
     /// macOS calls the filter several times per Focus change and the Focus
     /// database changes around the same moment. Everything is coalesced: the
     /// worker waits for the burst to settle, applies the latest filter profile,
-    /// then brings the Dock in line with whichever Focus is now active.
+    /// then brings the Dock and wallpaper in line with whichever Focus is now active.
     private var pendingProfile: Profile?
     private var pendingContext: String?
     private var generation = 0
@@ -185,7 +185,7 @@ final class AppModel: ObservableObject {
                         pendingProfile = nil
                         await apply(p)
                     }
-                    reconcileDock()
+                    reconcileContext()
                 }
                 worker = nil
             }
@@ -193,9 +193,9 @@ final class AppModel: ObservableObject {
         await worker?.value
     }
 
-    // MARK: - Dock
+    // MARK: - Dock and wallpaper
 
-    private func reconcileDock() {
+    private func reconcileContext() {
         let context: String
         if let forced = pendingContext {
             pendingContext = nil
@@ -206,59 +206,37 @@ final class AppModel: ObservableObject {
             let modes = FocusMonitor.readModes()
             let id = FocusMonitor.readActiveModeID().map { FocusMonitor.canonicalID($0, in: modes) }
             focusName = id.map { FocusMonitor.name(for: $0, in: modes) }
-            context = id ?? DockMemory.noFocus
+            context = id ?? ContextMemory.noFocus
         }
-        dockMemory.switchTo(context)
+        memory.switchTo(context)
     }
 
-    // MARK: - Desktop picture and browser
+    // MARK: - Browser
 
     private func apply(_ profile: Profile) async {
         if profile.isEmpty { await restore(); return }
-
-        var base = Baseline.load() ?? {
-            Log.shared.log("baseline: captured")
-            return Baseline.capture()
-        }()
-
-        if let picture = profile.picture {
-            if base.appliedPicture != picture { WallpaperManager.set(URL(fileURLWithPath: picture)) }
-            base.appliedPicture = picture
-        } else if base.appliedPicture != nil {
-            if let store = base.wallpaper { WallpaperManager.restore(store) }
-            base.appliedPicture = nil
-        }
-
+        var base = Baseline.load() ?? Baseline.capture()
         if let browser = profile.browser {
             _ = await BrowserManager.setDefaultBrowser(bundleID: browser)
             base.appliedBrowser = browser
-        } else if base.appliedBrowser != nil {
-            if let original = base.browser { _ = await BrowserManager.setDefaultBrowser(bundleID: original) }
-            base.appliedBrowser = nil
         }
-
         base.profile = profile
         base.save()
         active = profile
     }
 
-    /// Put back the desktop picture and browser MacFocus changed.
+    /// Put back the browser a Focus filter changed.
     private func restore() async {
-        guard let base = Baseline.load() else {
-            active = nil
-            return
-        }
-        if base.appliedPicture != nil, let store = base.wallpaper { WallpaperManager.restore(store) }
-        if base.appliedBrowser != nil, let original = base.browser {
+        if let base = Baseline.load(), base.appliedBrowser != nil, let original = base.browser {
             _ = await BrowserManager.setDefaultBrowser(bundleID: original)
+            Log.shared.log("restore: browser \(original)")
         }
         Baseline.clear()
         active = nil
-        Log.shared.log("restore: done")
     }
 
     private func describe(_ p: Profile) -> String {
-        p.isEmpty ? "off" : "picture=\(p.picture.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "-") browser=\(p.browser ?? "-")"
+        p.isEmpty ? "off" : "browser=\(p.browser ?? "-")"
     }
 
     // MARK: - Menu actions

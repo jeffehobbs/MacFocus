@@ -25,7 +25,7 @@ struct MacFocusApp: App {
 
     /// Exercise the same paths the Focus filter and Focus database use:
     ///
-    ///     MacFocus --apply [--picture /path.heic] [--browser com.apple.Safari]
+    ///     MacFocus --apply --browser com.apple.Safari
     ///     MacFocus --restore
     ///     MacFocus --context Work        # as if the active Focus became "Work"
     ///     MacFocus --context none        # as if no Focus were active
@@ -36,7 +36,7 @@ struct MacFocusApp: App {
         }
         var profile: Profile?
         if args.contains("--apply") {
-            profile = Profile(picture: value("--picture"), browser: value("--browser"))
+            profile = Profile(browser: value("--browser"))
         } else if args.contains("--restore") {
             profile = Profile()
         }
