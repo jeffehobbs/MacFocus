@@ -104,10 +104,9 @@ final class FocusMonitor {
             modes = Self.parseModes(from: json)
         } else { modes = [] }
 
-        var rawActive: String?
-        if let assertionsData, let json = try? JSONSerialization.jsonObject(with: assertionsData) {
-            rawActive = Self.parseActiveModeID(from: json)
-        }
+        let rawActive = Self.activeModeID(
+            assertions: assertionsData.flatMap { try? JSONSerialization.jsonObject(with: $0) },
+            configurations: configData.flatMap { try? JSONSerialization.jsonObject(with: $0) })
         let active = rawActive.map { Self.canonicalID($0, in: modes) }
 
         if force || lastActiveID != .some(active) {
@@ -120,9 +119,75 @@ final class FocusMonitor {
     /// Parse Assertions.json for the active mode identifier. Returns nil when no
     /// Focus is active.
     static func readActiveModeID() -> String? {
-        guard let data = try? Data(contentsOf: assertionsURL),
-              let json = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        return parseActiveModeID(from: json)
+        func json(_ url: URL) -> Any? {
+            (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        }
+        return activeModeID(assertions: json(assertionsURL), configurations: json(configurationsURL))
+    }
+
+    /// The active Focus: one switched on by hand (or by Smart/Driving/Sleep
+    /// triggers, which also write assertions) wins; otherwise a Focus whose
+    /// schedule covers `now`. Scheduled Focuses never appear in Assertions.json —
+    /// donotdisturbd computes them from the triggers in ModeConfigurations.json.
+    static func activeModeID(assertions: Any?, configurations: Any?, now: Date = Date()) -> String? {
+        if let assertions, let manual = parseActiveModeID(from: assertions) { return manual }
+        guard let configurations else { return nil }
+        let lastUserChange = assertions.map(lastUserChangeDate) ?? .distantPast
+        return parseScheduledModeID(from: configurations, now: now, notBefore: lastUserChange)
+    }
+
+    /// When the user last toggled Focus by hand (e.g. turned a scheduled Focus
+    /// off in Control Center). A schedule period that began before this is
+    /// considered overridden until the next period starts.
+    static func lastUserChangeDate(in json: Any) -> Date {
+        var latest = 0.0
+        for case let records as [Any] in allValues(forKey: "storeInvalidationRequestRecords", in: json) {
+            for case let r as [String: Any] in records where r["invalidationRequestReason"] as? String == "user-changed-state" {
+                latest = max(latest, r["invalidationRequestDateTimestamp"] as? Double ?? 0)
+            }
+        }
+        for case let records as [Any] in allValues(forKey: "storeInvalidationRecords", in: json) {
+            for case let r as [String: Any] in records where r["invalidationReason"] as? String == "user-changed-state" {
+                latest = max(latest, r["invalidationDateTimestamp"] as? Double ?? 0)
+            }
+        }
+        return Date(timeIntervalSinceReferenceDate: latest)
+    }
+
+    /// The mode whose enabled schedule covers `now` (most recently started wins),
+    /// ignoring periods that began before `notBefore`.
+    ///
+    /// Schedule triggers look like:
+    ///   {"class": "DNDModeConfigurationScheduleTrigger", "enabledSetting": 2,
+    ///    "timePeriodWeekdays": 31, "timePeriodStartTimeHour": 17, ... }
+    /// where weekdays is a bitmask Mon=1 … Sun=64 and an end before the start
+    /// means the period runs past midnight.
+    static func parseScheduledModeID(from json: Any, now: Date, notBefore: Date) -> String? {
+        guard let configs = firstValue(forKey: "modeConfigurations", in: json) as? [String: Any] else { return nil }
+        let cal = Calendar.current
+        var best: (id: String, start: Date)?
+        for (key, value) in configs {
+            guard let config = value as? [String: Any] else { continue }
+            let id = ((config["mode"] as? [String: Any])?["modeIdentifier"] as? String) ?? key
+            let triggers = (config["triggers"] as? [String: Any])?["triggers"] as? [[String: Any]] ?? []
+            for t in triggers where t["class"] as? String == "DNDModeConfigurationScheduleTrigger"
+                                 && t["enabledSetting"] as? Int == 2 {
+                let days = t["timePeriodWeekdays"] as? Int ?? 0
+                let sh = t["timePeriodStartTimeHour"] as? Int ?? 0, sm = t["timePeriodStartTimeMinute"] as? Int ?? 0
+                let eh = t["timePeriodEndTimeHour"] as? Int ?? 0, em = t["timePeriodEndTimeMinute"] as? Int ?? 0
+                for back in [1, 0] {   // a period can start yesterday and run past midnight
+                    guard let day = cal.date(byAdding: .day, value: -back, to: cal.startOfDay(for: now)) else { continue }
+                    let bit = 1 << ((cal.component(.weekday, from: day) + 5) % 7)   // Sun=1 → bit 6, Mon=2 → bit 0
+                    guard days & bit != 0,
+                          let start = cal.date(bySettingHour: sh, minute: sm, second: 0, of: day),
+                          var end = cal.date(bySettingHour: eh, minute: em, second: 0, of: day) else { continue }
+                    if end <= start { end = cal.date(byAdding: .day, value: 1, to: end) ?? end }
+                    guard start <= now, now < end, start > notBefore else { continue }
+                    if best == nil || start > best!.start { best = (id, start) }
+                }
+            }
+        }
+        return best?.id
     }
 
     /// Pure parser for the *currently active* Focus.
@@ -188,6 +253,23 @@ final class FocusMonitor {
     /// Human-readable name for a mode id (canonical or alias), falling back to the raw id.
     static func name(for modeID: String, in modes: [FocusMode]) -> String {
         modes.first { $0.matches(modeID) }?.name ?? modeID
+    }
+
+    /// `MacFocus --focus`: print what the app can see of the Focus database.
+    static func dump() {
+        print("access: \(hasAccess())")
+        for url in [assertionsURL, configurationsURL] {
+            do {
+                let data = try Data(contentsOf: url)
+                print("\(url.lastPathComponent): \(data.count) bytes")
+                
+            } catch {
+                print("\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        let modes = readModes()
+        print("modes: \(modes.map { "\($0.name)=\($0.id)" })")
+        print("active: \(readActiveModeID() ?? "none")")
     }
 
     // MARK: - Defensive JSON search

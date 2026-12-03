@@ -29,6 +29,10 @@ struct MacFocusApp: App {
     ///     MacFocus --context none        # as if no Focus were active
     private static func runCommandLine() -> Bool {
         let args = CommandLine.arguments
+        if args.contains("--focus") {
+            FocusMonitor.dump()
+            exit(0)
+        }
         guard let i = args.firstIndex(of: "--context"), i + 1 < args.count else { return false }
         let context = args[i + 1]
         Task { @MainActor in
