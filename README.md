@@ -29,7 +29,7 @@ From source: `brew install xcodegen`, then `./build.sh install`.
 ## How it works
 
 When the active Focus changes (read from `~/Library/DoNotDisturb/DB`, watched
-for changes), MacFocus saves the current setup for the Focus being left and
+for changes, with scheduled Focuses worked out from their schedules), MacFocus saves the current setup for the Focus being left and
 restores the one saved for the next:
 
 | | Saved / restored | Then |
