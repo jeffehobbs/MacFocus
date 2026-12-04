@@ -66,7 +66,7 @@ spctl -a -vvv --type exec "$APP" 2>&1 | sed 's/^/    /' || true
 # Sparkle's command-line tools aren't in the Swift package; fetch them once.
 TOOLS="build/sparkle-tools/$SPARKLE_VERSION"
 if [ ! -x "$TOOLS/generate_appcast" ]; then
-  echo "▸ Fetching Sparkle $SPARKLE_VERSION tools…"
+  echo "▸ Fetching Sparkle ${SPARKLE_VERSION} tools…"
   mkdir -p "$TOOLS"
   curl -sSfL "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" \
     | tar -xJf - -C "$TOOLS" --strip-components 2 ./bin
@@ -76,7 +76,7 @@ VER="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Conte
 
 # Built from a directory holding only this release's zip: generate_appcast
 # stamps every archive it finds with the one --download-url-prefix below.
-echo "▸ Generating appcast for $VER…"
+echo "▸ Generating appcast for ${VER}…"
 STAGE="$(mktemp -d)"
 cp "$ZIP" "$STAGE/"
 [ -f "notes/$VER.html" ] && cp "notes/$VER.html" "$STAGE/MacFocus.html"
