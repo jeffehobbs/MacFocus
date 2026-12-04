@@ -196,17 +196,24 @@ final class FocusMonitor {
     /// live (a Focus is on) and `storeInvalidationRecords` are ended assertions.
     /// We must read only the live ones — otherwise an ended "Do Not Disturb"
     /// record looks like an active Focus. When no live assertion exists, no
-    /// Focus is active and we return nil. If several are live, prefer the most
-    /// recently started.
+    /// Focus is active and we return nil.
+    ///
+    /// Several can be live at once. A Focus the user switched on by hand
+    /// (`assertionDetailsReason` = "user-action") beats an automatic one: a
+    /// Smart Activation assertion, even one made later (and possibly by another
+    /// device), stays in the file without changing the Focus the system shows.
+    /// Within the same kind, prefer the most recently started.
     static func parseActiveModeID(from json: Any) -> String? {
         let liveArrays = allValues(forKey: "storeAssertionRecords", in: json)
             .compactMap { $0 as? [Any] }
-        var best: (id: String, ts: Double)?
+        var best: (id: String, manual: Bool, ts: Double)?
         for records in liveArrays {
             for record in records {
                 guard let id = firstString(forKey: "assertionDetailsModeIdentifier", in: record) else { continue }
+                let manual = firstString(forKey: "assertionDetailsReason", in: record) == "user-action"
                 let ts = (firstValue(forKey: "assertionStartDateTimestamp", in: record) as? Double) ?? 0
-                if best == nil || ts > best!.ts { best = (id, ts) }
+                if let b = best, (b.manual && !manual) || (b.manual == manual && ts <= b.ts) { continue }
+                best = (id, manual, ts)
             }
         }
         return best?.id
@@ -270,6 +277,31 @@ final class FocusMonitor {
         let modes = readModes()
         print("modes: \(modes.map { "\($0.name)=\($0.id)" })")
         print("active: \(readActiveModeID() ?? "none")")
+
+        // Why: the raw records behind that answer.
+        func json(_ url: URL) -> Any? {
+            (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        }
+        func show(_ v: Any) -> String {
+            (try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted, .sortedKeys]))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "\(v)"
+        }
+        if let a = json(assertionsURL) {
+            print("manual: \(parseActiveModeID(from: a) ?? "none")")
+            print("last user change: \(lastUserChangeDate(in: a))")
+            for v in allValues(forKey: "storeAssertionRecords", in: a) { print("live assertions: \(show(v))") }
+            for v in allValues(forKey: "storeInvalidationRecords", in: a) { print("invalidations: \(show(v))") }
+            for v in allValues(forKey: "storeInvalidationRequestRecords", in: a) { print("invalidation requests: \(show(v))") }
+        }
+        if let c = json(configurationsURL),
+           let configs = firstValue(forKey: "modeConfigurations", in: c) as? [String: Any] {
+            print("scheduled (ignoring user changes): \(parseScheduledModeID(from: c, now: Date(), notBefore: .distantPast) ?? "none")")
+            for (key, value) in configs {
+                let mode = (value as? [String: Any])?["mode"] as? [String: Any]
+                let triggers = ((value as? [String: Any])?["triggers"] as? [String: Any])?["triggers"] ?? []
+                print("trigger \(mode?["name"] ?? key) \(mode?["modeIdentifier"] ?? ""): \(show(triggers))")
+            }
+        }
     }
 
     // MARK: - Defensive JSON search
