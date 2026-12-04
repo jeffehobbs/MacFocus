@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var updater = Updater.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -22,6 +23,14 @@ struct ContentView: View {
                 .help("Needed to tell Focuses apart.")
             }
 
+            if let version = updater.updateAvailable {
+                Button {
+                    updater.checkForUpdates()
+                } label: {
+                    Label("MacFocus \(version) is available…", systemImage: "arrow.down.circle")
+                }
+            }
+
             Divider()
 
             Toggle("Open at Login", isOn: Binding(
@@ -32,6 +41,8 @@ struct ContentView: View {
             Divider()
 
             HStack {
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheck)
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }

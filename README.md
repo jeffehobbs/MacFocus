@@ -26,6 +26,17 @@ changes.
 
 From source: `brew install xcodegen`, then `./build.sh install`.
 
+## Updates
+
+From 1.4 on, MacFocus checks for updates daily (Sparkle) and has **Check for
+Updates…** in its menu. 1.3 and earlier can't update themselves: install 1.4 by
+hand once.
+
+To ship one: bump `MARKETING_VERSION` *and* `CURRENT_PROJECT_VERSION` in
+`project.yml` (Sparkle compares the build number), run `./release.sh`, then
+attach both `MacFocus.zip` and `appcast.xml` to a GitHub release marked Latest.
+Installed copies read `releases/latest/download/appcast.xml`.
+
 ## How it works
 
 When the active Focus changes (read from `~/Library/DoNotDisturb/DB`, watched

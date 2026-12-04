@@ -2,6 +2,7 @@
 # Build MacFocus.app into ./build and (optionally) install to /Applications.
 set -euo pipefail
 cd "$(dirname "$0")"
+source ./sign.sh
 
 echo "▸ Generating Xcode project…"
 xcodegen generate
@@ -23,9 +24,10 @@ APP="build/Build/Products/Release/MacFocus.app"
 SIGN_ID="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/{print $2; exit}')"
 if [ -n "${SIGN_ID:-}" ]; then
   echo "▸ Signing: $SIGN_ID"
-  codesign --force --deep --sign "$SIGN_ID" --timestamp=none "$APP"
+  sign_app "$APP" "$SIGN_ID" --timestamp=none
 else
   echo "▸ NOTE: no Developer ID Application certificate found; leaving ad-hoc signature."
+  echo "  An ad-hoc build can't load Sparkle on macOS 26.6+ and will crash at launch."
 fi
 codesign -dvv "$APP" 2>&1 | grep -i "authority=" | head -1 || true
 

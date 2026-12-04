@@ -32,6 +32,19 @@
     <false/>
     <key>NSSupportsAutomaticTermination</key>
     <false/>
+    <!-- Sparkle. The feed is the appcast.xml that release.sh attaches to each
+         GitHub release; /releases/latest/download/ always points at the newest.
+         SUPublicEDKey is the Ed25519 public key; its private half is in the login
+         keychain (shared with Thrum). Lose it and installed copies can never be
+         updated again: they refuse any archive not signed with it. -->
+    <key>SUFeedURL</key>
+    <string>https://github.com/jeffehobbs/MacFocus/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>78VIUMsV79OFfJAVHC3EdvezY8UAqUBTEoMqi9qjRdo=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
     <key>NSHumanReadableCopyright</key>
     <string>MacFocus</string>
 </dict>

@@ -20,6 +20,7 @@ struct MacFocusApp: App {
         Log.shared.log("start — \(Bundle.main.bundleURL.path)")
         if !Self.runCommandLine() {
             AppModel.shared.start()
+            _ = Updater.shared  // starts Sparkle's scheduled checks
         }
     }
 
